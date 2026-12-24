@@ -7,7 +7,7 @@ async function run() {
   const { products, skipped } = await readCatalog();
   await mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/e-commerce');
   // Matched by SKU, so ids in existing carts and orders keep working.
-  await Product.bulkWrite(products.map((p) => ({ replaceOne: { filter: { sku: p.sku }, replacement: p, upsert: true } })));
+  await Product.bulkWrite(products.map((p) => ({ updateOne: { filter: { sku: p.sku }, update: { $set: p }, upsert: true } })));
   const { deletedCount } = await Product.deleteMany({ sku: { $nin: products.map((p) => p.sku) } });
   console.log(`Uvezeno proizvoda: ${products.length}, uklonjeno starih: ${deletedCount}`);
   if (skipped.length) console.log(`Preskočeno:\n  ${skipped.join('\n  ')}`);
