@@ -27,45 +27,16 @@ const getErrorMessage = (error: unknown): string => {
   return String(error);
 };
 
-// @desc    Provera da li je korisnik prijavljen
+// @desc    Ko je prijavljen; za gosta je `user` null, bez greške
 // @route   GET /api/users/check-auth
-// @access  Private
+// @access  Public
 export const checkAuth = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      res.status(401).json({
-        isAuthenticated: false,
-        error: "Neautorizovan pristup"
-      });
-      return;
-    }
-
-    // Uzmi ceo dokument korisnika, samo izuzmi password
-    const user = await User
-      .findById(userId)
-      .select('-password');
-
-    if (!user) {
-      res.status(401).json({
-        isAuthenticated: false,
-        error: "Korisnik nije pronađen"
-      });
-      return;
-    }
-
-    res.status(200).json({
-      isAuthenticated: true,
-      user
-    });
+    const user = req.user ? await User.findById(req.user.id).select('-password -cart') : null;
+    res.status(200).json({ isAuthenticated: !!user, user });
   } catch (error) {
     console.error("Greška u checkAuth:", error);
-    res.status(500).json({
-      isAuthenticated: false,
-      error: "Greška na serveru",
-      details: process.env.NODE_ENV === "development" ? (error as Error).message : undefined
-    });
+    res.status(500).json({ error: "Greška na serveru" });
   }
 };
 
@@ -76,13 +47,13 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
   try {
     // `role` is deliberately not read from the body: accounts are always created as "user".
     // Admins are promoted with `npm run make-admin -- <email>`.
-    const { email, name, surname, phone, password, gender, terms, dateOfBirth } = req.body;
+    const { email, name, surname, phone, password, terms } = req.body;
 
     // Validacija obaveznih polja
-    if (!email || !name || !surname || !phone || !password || !gender) {
+    if (![email, name, surname, phone, password].every((value) => typeof value === 'string' && value.trim())) {
       res.status(400).json({
         error: "Sva obavezna polja moraju biti popunjena",
-        required: ["email", "name", "surname", "phone", "password", "gender"]
+        required: ["email", "name", "surname", "phone", "password"]
       });
       return;
     }
@@ -125,10 +96,8 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
       surname: surname.trim(),
       phone: phone.trim(),
       password: hashedPassword,
-      gender,
       role: "user",
-      terms: terms || false,
-      dateOfBirth: dateOfBirth ? new Date(dateOfBirth) : undefined,
+      terms: Boolean(terms),
     });
 
     const savedUser = await newUser.save();
@@ -154,7 +123,6 @@ export const registerUser = async (req: Request, res: Response): Promise<void> =
     res.status(201).json({
       message: "Korisnik je uspešno registrovan",
       user: userResponse,
-      token,
     });
   } catch (error) {
     console.error("Greška prilikom registracije:", error);
@@ -214,7 +182,6 @@ export const loginUser = async (req: Request, res: Response): Promise<void> => {
     res.status(200).json({
       message: "Uspešno ste se prijavili",
       user: userResponse,
-      token,
     });
   } catch (error) {
     console.error("Greška prilikom prijave:", error);
@@ -400,6 +367,7 @@ export const updateProfile = async (req: AuthRequest, res: Response): Promise<vo
       name: updatedUser.name,
       surname: updatedUser.surname,
       phone: updatedUser.phone,
+      role: updatedUser.role,
       gender: updatedUser.gender,
       terms: updatedUser.terms,
       dateOfBirth: updatedUser.dateOfBirth,
@@ -427,8 +395,8 @@ export const updateProfile = async (req: AuthRequest, res: Response): Promise<vo
 export const getAllUsers = async (req: Request, res: Response): Promise<void> => {
   try {
     const page = parseInt(req.query.page as string) || 1;
-    const limit = parseInt(req.query.limit as string) || 10;
-    const search = req.query.search as string;
+    const limit = Math.min(100, parseInt(req.query.limit as string) || 10);
+    const search = String(req.query.search ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     // Kreiranje query objekta
     const query: any = {};
@@ -447,7 +415,7 @@ export const getAllUsers = async (req: Request, res: Response): Promise<void> =>
 
     // Pronalaženje korisnika sa paginacijom
     const users = await User.find(query)
-      .select('-password') // Isključi lozinku iz rezultata
+      .select('-password -cart')
       .sort({ createdAt: -1 }) // Sortiraj po datumu kreiranja (najnoviji prvi)
       .skip(skip)
       .limit(limit);
@@ -488,7 +456,7 @@ export const getProfile = async (req: AuthRequest, res: Response): Promise<void>
       return;
     }
 
-    const user = await User.findById(userId).select('-password');
+    const user = await User.findById(userId).select('-password -cart');
     
     if (!user) {
       res.status(404).json({ error: "Korisnik nije pronađen" });

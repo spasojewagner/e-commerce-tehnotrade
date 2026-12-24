@@ -2,73 +2,84 @@
 
 [![CI](https://github.com/spasojewagner/e-commerce-tehnotrade/actions/workflows/ci.yml/badge.svg)](https://github.com/spasojewagner/e-commerce-tehnotrade/actions/workflows/ci.yml)
 
-An online store for consumer electronics, built for a real client. Shoppers browse the catalog, keep a cart and place orders; admins manage orders and customers from a dashboard. The catalog was moved over from the client's WooCommerce shop.
+An online store for consumer electronics, built for a client in Serbia. The interface is in Serbian. The catalog of 3,218 products comes from the client's WooCommerce shop.
 
-**Stack:** React, TypeScript, Vite, Tailwind CSS, Zustand, TanStack Query · Node.js, Express, MongoDB with Mongoose · JWT in httpOnly cookies
+**[Open the demo](https://tehnotrade-demo.vercel.app)**: the real catalog without the server. Your cart and orders stay in your browser, and one click turns you into an admin.
 
-## Features
+![The home page: a room in one shade of orange where every appliance leads to its category](docs/home.jpg)
 
-- **Catalog:** search, filters by category, brand and price, sorting and pagination, product pages.
-- **Accounts:** sign-up and sign-in with a JWT in an httpOnly cookie, profile editing, and a cart stored on the account.
-- **Checkout:** prices and totals are always calculated on the server from the database.
-  - Stock is taken with a conditional update, so two shoppers can never both buy the last unit.
-  - If one line is short, nothing is taken.
-- **Orders:** shoppers see only their own orders and can withdraw one while it is still pending; stock goes back.
-- **Admin dashboard:** all orders with status changes (cancelling returns the stock), customers, and sales overview.
-- **Catalog import:** `npm run import:products` loads the WooCommerce CSV export into MongoDB.
+**Stack:** React 19, TypeScript, Vite, Tailwind CSS 4, TanStack Query and Zustand in the store. Express 5, MongoDB with Mongoose, and JWT in an httpOnly cookie on the server. Pictures are my own 3D models, built and rendered in Blender with Python.
 
-## Security
+## What it does
 
-- Sign-up always creates a regular account; the `role` field from the request is ignored. Admins are promoted with a script, see below.
-- Admin routes (user list, all orders, status changes, data repair) check the role on the server.
-- Someone else's order returns 404, so order ids can't be probed.
-- `JWT_SECRET` is required in production.
+- **The room.** Every appliance on the home page leads to its category. Point at one and the rest of the room turns the colour of the wall.
+- **Search.** Suggestions while typing, Serbian letters optional ("frizider" finds "Frižider"), and the thing itself before its accessories.
+- **Catalog.** Filters by brand, price and stock, sorting and pages. All of it lives in the address, so any list can be shared or bookmarked.
+- **Budget finder.** Pick a kind of product and an amount, and see what fits it, most expensive first.
+- **Cart and checkout.** The cart needs no account and follows you to other devices after signing in. Delivery is 500 dinars, free from 50,000, paid on delivery.
+- **Orders.** Shoppers see their own orders and can withdraw one while it is pending.
+- **Admin.** Sales by day, best sellers, all orders with status changes, and customers.
 
-## Running it locally
+## How the hard parts work
 
-You need Node.js 20+ and MongoDB, either local or Atlas.
+- **Stock.** Each line is taken with a conditional update, so two shoppers can never both buy the last unit. If one line is short, nothing is taken. Cancelled and withdrawn orders put the goods back, once.
+- **Money.** Prices, delivery and totals are calculated on the server from the database. What the browser sends is ignored.
+- **Access.** Sign-up always creates a regular account. Admin routes check the role on the server, and someone else's order answers 404, so order ids can't be probed.
+- **The catalog import.** The WooCommerce export had lost č, ć and đ, mixed separators and left 180 products without a category. [`scripts/catalog.ts`](e-commerce-backend/scripts/catalog.ts) repairs all of that, and skips obvious mistakes such as an OLED television for 26 dinars. It prints what it skipped, so someone can correct it in the shop.
+- **One store, two sources.** Pages talk to one [interface](e-commerce-frontend/src/api/types.ts). The Express server implements it, and so does the [demo](e-commerce-frontend/src/api/demo.ts), with the same rules for stock, delivery and orders.
+
+## Running it
+
+The demo needs only Node.js 20 or newer:
 
 ```bash
-# API (http://localhost:4000)
+cd e-commerce-frontend
+npm install
+npm run dev:demo                  # http://localhost:5173
+```
+
+The full version also needs MongoDB, local or Atlas:
+
+```bash
+# API, http://localhost:4000
 cd e-commerce-backend
 cp .env.example .env
 npm install
-npm run import:products            # optional: load the catalog from the CSV
+npm run import:products           # loads the catalog, safe to repeat
 npm run dev
 
-# Store (http://localhost:5173)
+# Store, http://localhost:5173
 cd ../e-commerce-frontend
 npm install
 npm run dev
 ```
 
-To make an account an admin, sign up in the store and then run:
-
-```bash
-cd e-commerce-backend
-npm run make-admin -- you@example.com
-```
+To make an account an admin, sign up in the store and run `npm run make-admin -- you@example.com` in `e-commerce-backend`.
 
 ## Tests
 
 ```bash
-cd e-commerce-backend
-npm test          # API tests: roles, order ownership, stock, cancellations
-npm run typecheck
+cd e-commerce-backend && npm test     # 24 tests: roles, orders, stock, delivery, cart, search, the import
+cd e-commerce-frontend && npm test    # 7 tests: the demo follows the same rules, names, pictures
 ```
 
-The tests start a temporary in-memory MongoDB on the first run. Set `MONGO_TEST_URI` to use your own instead. GitHub Actions type-checks and tests the API, and type-checks and builds the store, on every push.
+The API tests start a temporary MongoDB. Set `MONGO_TEST_URI` to use your own. GitHub Actions runs both, with type checks, lint and both builds, on every push.
 
-## Project structure
+## Good to know
+
+- Card payment is described in the client's legal texts but is not built. Orders are paid on delivery.
+- The client's old site, where the product photos lived, is offline. Until there are new ones, a product shows the 3D picture of its kind and says so.
+
+## Where things are
 
 ```
 e-commerce-backend/
-  app.ts                 Express app (used by the server and the tests)
-  server.ts              connects to MongoDB and starts listening
-  controllers/ models/ routes/ midleware/
-  scripts/               WooCommerce import, make-admin, image repair
-  test/                  Vitest + Supertest
+  app.ts                 the Express app, used by the server and the tests
+  controllers/ models/ routes/ midleware/ config/
+  scripts/               catalog import, demo export, make-admin
 e-commerce-frontend/
-  src/pages/             store pages and the admin dashboard
-  src/store/             Zustand stores (auth, cart, orders, admin)
+  src/api/               the interface and its two sources
+  src/pages/             store and admin pages
+  src/info/              the client's legal texts
+  scene/                 the 3D models and the scripts that render them
 ```

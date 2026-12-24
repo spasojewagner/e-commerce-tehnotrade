@@ -1,372 +1,168 @@
-import { Grid, List, Search, ShoppingCart, SlidersHorizontal, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import ProductCard from '../components/ProductCard';
-import { Product, ProductQueryParams, useBrands, useCategories, useProducts } from '../hooks/useProducts';
-import { useCartStore } from '../store/useCartStore';
+import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { productQuery, productsQuery } from '../api/queries';
+import type { Product } from '../api/types';
+import { ProductRow } from '../components/ProductRow';
+import { Quantity } from '../components/Quantity';
+import { brandLink, categoryLink } from '../lib/links';
+import { pictureOf, pictureUrl } from '../lib/pictures';
+import { FREE_FROM, shippingFor } from '../lib/shipping';
+import { colorOf, describe, din, plural } from '../lib/text';
+import { useCart } from '../store/cart';
+import { Missing } from './Missing';
 
-interface FilterState {
-  category: string;
-  brand: string;
-  minPrice: number | null;
-  maxPrice: number | null;
-  search: string;
-  sortBy: string;
-  sortOrder: 'asc' | 'desc';
-}
-
-const ProductsPage: React.FC = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const navigate = useNavigate();
-  
-  // Cart store
-  const { addToCart, items: cartItems, loading: cartLoading, error: cartError } = useCartStore();
-  
-  // State za filtere
-  const [filters, setFilters] = useState<FilterState>({
-    category: searchParams.get('category') || '',
-    brand:    searchParams.get('brand')    || '',
-    minPrice: searchParams.get('minPrice') ? parseInt(searchParams.get('minPrice')!) : null,
-    maxPrice: searchParams.get('maxPrice') ? parseInt(searchParams.get('maxPrice')!) : null,
-    search:   searchParams.get('search')   || '',
-    sortBy:   searchParams.get('sortBy')   || 'name',
-    sortOrder:(searchParams.get('sortOrder') as 'asc' | 'desc') || 'asc'
-  });
-
-  const [currentPage, setCurrentPage] = useState(parseInt(searchParams.get('page') || '1'));
-  const [itemsPerPage] = useState(12);
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [showFilters, setShowFilters] = useState(false);
-
-  // Notification state
-  const [notification, setNotification] = useState<{
-    show: boolean;
-    message: string;
-    type: 'success' | 'error';
-  }>({ show: false, message: '', type: 'success' });
-
-  // **SINKRONIZACIJA STATE-A SA URL-OM**
-  useEffect(() => {
-    setFilters({
-      category: searchParams.get('category') || '',
-      brand:    searchParams.get('brand')    || '',
-      minPrice: searchParams.get('minPrice') ? parseInt(searchParams.get('minPrice')!) : null,
-      maxPrice: searchParams.get('maxPrice') ? parseInt(searchParams.get('maxPrice')!) : null,
-      search:   searchParams.get('search')   || '',
-      sortBy:   searchParams.get('sortBy')   || 'name',
-      sortOrder:(searchParams.get('sortOrder') as 'asc' | 'desc') || 'asc'
-    });
-    setCurrentPage(parseInt(searchParams.get('page') || '1'));
-  }, [searchParams]);
-
-  // Prepare query parameters
-  const queryParams: ProductQueryParams = {
-    page:       currentPage,
-    limit:      itemsPerPage,
-    ...(filters.category && { category: filters.category }),
-    ...(filters.brand    && { brand:    filters.brand }),
-    ...(filters.minPrice && { minPrice: filters.minPrice }),
-    ...(filters.maxPrice && { maxPrice: filters.maxPrice }),
-    ...(filters.search   && { search:   filters.search }),
-    sortBy:     filters.sortBy,
-    sortOrder:  filters.sortOrder
-  };
-
-  // Fetch data using React Query hooks
-  const { data: productsData, isLoading, error, refetch } = useProducts(queryParams);
-  const { data: brandsData }     = useBrands();
-  const { data: categoriesData } = useCategories();
-
-  // Update URL when filters change
-  useEffect(() => {
-    const params = new URLSearchParams();
-    if (filters.category) params.set('category', filters.category);
-    if (filters.brand)    params.set('brand',    filters.brand);
-    if (filters.minPrice !== null) params.set('minPrice', filters.minPrice.toString());
-    if (filters.maxPrice !== null) params.set('maxPrice', filters.maxPrice.toString());
-    if (filters.search)  params.set('search',   filters.search);
-    if (filters.sortBy !== 'name')   params.set('sortBy',   filters.sortBy);
-    if (filters.sortOrder !== 'asc') params.set('sortOrder',filters.sortOrder);
-    if (currentPage > 1) params.set('page', currentPage.toString());
-    setSearchParams(params);
-  }, [filters, currentPage, setSearchParams]);
-
-  // Show notification
-  const showNotification = (message: string, type: 'success' | 'error') => {
-    setNotification({ show: true, message, type });
-    setTimeout(() => {
-      setNotification({ show: false, message: '', type: 'success' });
-    }, 3000);
-  };
-
-  const handleFilterChange = (key: keyof FilterState, value: any) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
-    setCurrentPage(1);
-  };
-
-  const clearFilters = () => {
-    setFilters({
-      category: '',
-      brand:    '',
-      minPrice: null,
-      maxPrice: null,
-      search:   '',
-      sortBy:   'name',
-      sortOrder:'asc'
-    });
-    setCurrentPage(1);
-  };
-
-  const handleAddToCart = async (product: Product) => {
-    try {
-      await addToCart(product._id, 1);
-      showNotification(`${product.name} je dodat u korpu!`, 'success');
-    } catch (error) {
-      showNotification('Greška pri dodavanju u korpu', 'error');
-    }
-  };
-
-  const handleAddToWishlist = (product: Product) => {
-    console.log('Dodaj u listu želja:', product);
-    showNotification(`${product.name} je dodat u listu želja!`, 'success');
-    // TODO: implementiraj wishlist funkcionalnost
-  };
-
-  const goToCart = () => {
-    navigate('/cart');
-  };
-
-  const renderPagination = () => {
-    if (!productsData?.pagination) return null;
-    const { currentPage, totalPages, hasNextPage, hasPrevPage } = productsData.pagination;
-    const pages = [];
-    const startPage = Math.max(1, currentPage - 2);
-    const endPage   = Math.min(totalPages, currentPage + 2);
-    for (let i = startPage; i <= endPage; i++) pages.push(i);
-
+export function ProductPage() {
+  const { sku = '' } = useParams();
+  const { data: product, error } = useQuery(productQuery(sku));
+  if (error) return <Missing />;
+  if (!product) {
     return (
-      <div className="flex justify-center items-center space-x-2 mt-12">
-        <button onClick={() => setCurrentPage(currentPage - 1)} disabled={!hasPrevPage}
-          className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-50">
-          Prethodna
-        </button>
-        {startPage > 1 && <>
-          <button onClick={() => setCurrentPage(1)} className="px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-700">1</button>
-          {startPage > 2 && <span className="px-2">...</span>}
-        </>}
-        {pages.map(p => (
-          <button key={p} onClick={() => setCurrentPage(p)}
-            className={`px-3 py-2 rounded-lg ${p === currentPage ? 'bg-orange-500 text-white' : 'bg-gray-800 hover:bg-gray-700'}`}>
-            {p}
-          </button>
-        ))}
-        {endPage < totalPages && <>
-          {endPage < totalPages - 1 && <span className="px-2">...</span>}
-          <button onClick={() => setCurrentPage(totalPages)} className="px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-700">
-            {totalPages}
-          </button>
-        </>}
-        <button onClick={() => setCurrentPage(currentPage + 1)} disabled={!hasNextPage}
-          className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 disabled:opacity-50">
-          Sledeća
-        </button>
-      </div>
-    );
-  };
-
-  if (error) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-900 to-black text-white">
-        <div className="text-center">
-          <h1 className="text-4xl font-bold text-red-400 mb-4">Greška pri učitavanju</h1>
-          <p className="mb-6 text-gray-400">{error.message}</p>
-          <button onClick={() => refetch()} className="px-6 py-3 bg-orange-500 rounded-lg hover:bg-orange-600">Pokušaj ponovo</button>
+      <div className="wrap grid gap-10 pt-8 lg:grid-cols-2 lg:gap-16 lg:pt-12" aria-busy="true">
+        <div className="skeleton aspect-square rounded-panel" />
+        <div className="space-y-5">
+          <div className="skeleton h-12 w-4/5" />
+          <div className="skeleton h-10 w-1/3" />
+          <div className="skeleton h-40" />
         </div>
       </div>
     );
   }
+  return <Details key={product.sku} product={product} />;
+}
+
+function Details({ product }: { product: Product }) {
+  const add = useCart((cart) => cart.add);
+  const [quantity, setQuantity] = useState(1);
+  const { title, specs } = describe(product.name);
+  const [department, category = department] = product.categories;
+  const inStock = product.stock > 0;
+  // Its neighbours on the shelf: same category, a quarter cheaper to a quarter more expensive.
+  const { data: similar } = useQuery(
+    productsQuery({ category, min: Math.round(product.price * 0.75), max: Math.round(product.price * 1.25), inStock: true, sort: 'price' }),
+  );
+  const others = similar?.products.filter((p) => p.sku !== product.sku).slice(0, 5) ?? [];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-900 to-black text-white">
-      {/* Animated bg blobs */}
-      <div className="fixed inset-0 pointer-events-none">
-        <div className="absolute -top-40 -right-40 w-80 h-80 bg-orange-500/10 rounded-full blur-3xl animate-pulse" />
-        <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-orange-600/10 rounded-full blur-3xl animate-pulse delay-1000" />
-      </div>
-
-      {/* Notification */}
-      {notification.show && (
-        <div className={`fixed top-4 right-4 z-50 px-6 py-3 rounded-lg shadow-lg transition-all duration-300 ${
-          notification.type === 'success' 
-            ? 'bg-green-500 text-white' 
-            : 'bg-red-500 text-white'
-        }`}>
-          {notification.message}
-        </div>
-      )}
-
-      <div className="relative z-10 w-full px-4 sm:px-6 lg:px-8 py-8">
-        {/* Header */}
-        <div className="mb-8 flex justify-between items-center">
-          <div>
-            <h1 className="text-4xl font-bold mb-2">Proizvodi</h1>
-            <p className="text-gray-400">{productsData?.pagination.totalItems || 0} proizvoda</p>
-          </div>
-          
-          {/* Cart button */}
-          <button
-            onClick={goToCart}
-            className="relative flex items-center space-x-2 px-4 py-2 bg-orange-500 hover:bg-orange-600 rounded-lg transition-colors"
-          >
-            <ShoppingCart className="w-5 h-5" />
-            <span>Korpa</span>
-            {cartItems.length > 0 && (
-              <span className="absolute -top-2 -right-2 bg-red-500 text-white text-xs w-5 h-5 rounded-full flex items-center justify-center">
-                {cartItems.length}
+    <>
+      <title>{`${title} | TehnoTrade`}</title>
+      <article className="wrap grid items-start gap-x-16 gap-y-8 pt-4 sm:pt-8 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:pt-12">
+        <Photos product={product} title={title} />
+        <div>
+          <nav aria-label="Gde se nalazi" className="flex flex-wrap gap-x-2 text-soft">
+            {product.categories.map((name, i) => (
+              <span key={name} className="contents">
+                {i > 0 && <span aria-hidden="true">/</span>}
+                <Link to={categoryLink(name)} className="underline-offset-4 hover:text-ink hover:underline">
+                  {name}
+                </Link>
               </span>
-            )}
-          </button>
-        </div>
-
-        {/* Search & controls */}
-        <div className="mb-8 space-y-4">
-          <div className="relative max-w-2xl">
-            <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
-            <input
-              type="text"
-              placeholder="Pretraži proizvode..."
-              value={filters.search}
-              onChange={e => handleFilterChange('search', e.target.value)}
-              className="w-full pl-12 pr-4 py-3 bg-gray-800/50 border border-gray-700 rounded-xl focus:border-orange-500"
-            />
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center space-x-4">
-              <button onClick={() => setShowFilters(!showFilters)} className="flex items-center px-4 py-2 bg-gray-800 rounded-lg hover:bg-gray-700">
-                <SlidersHorizontal className="w-4 h-4" /> <span>Filteri</span>
-              </button>
-              <select
-                value={`${filters.sortBy}-${filters.sortOrder}`}
-                onChange={e => {
-                  const [sb, so] = e.target.value.split('-');
-                  handleFilterChange('sortBy', sb);
-                  handleFilterChange('sortOrder', so);
-                }}
-                className="px-4 py-2 bg-gray-800 border border-gray-700 rounded-lg"
-              >
-                <option value="name-asc">Naziv A-Z</option>
-                <option value="name-desc">Naziv Z-A</option>
-                <option value="price-asc">Cena rastući</option>
-                <option value="price-desc">Cena opadajući</option>
-                <option value="createdAt-desc">Najnoviji</option>
-                <option value="createdAt-asc">Najstariji</option>
-              </select>
-            </div>
-            <div className="flex items-center space-x-2">
-              <button onClick={() => setViewMode('grid')} className={`p-2 rounded-lg ${viewMode==='grid'?'bg-orange-500':'bg-gray-800 hover:bg-gray-700'}`}><Grid className="w-4 h-4" /></button>
-              <button onClick={() => setViewMode('list')} className={`p-2 rounded-lg ${viewMode==='list'?'bg-orange-500':'bg-gray-800 hover:bg-gray-700'}`}><List className="w-4 h-4" /></button>
-            </div>
-          </div>
-        </div>
-
-        {/* Filters panel */}
-        {showFilters && (
-          <div className="mb-8 p-6 bg-gray-800/30 rounded-xl border border-gray-700">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              {/* Category */}
-              <div>
-                <label className="block mb-2">Kategorija</label>
-                <select
-                  value={filters.category}
-                  onChange={e => handleFilterChange('category', e.target.value)}
-                  className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg"
-                >
-                  <option value="">Sve kategorije</option>
-                  {categoriesData?.data && Object.keys(categoriesData.data).map(cat => (
-                    <option key={cat} value={cat}>{cat}</option>
-                  ))}
-                </select>
-              </div>
-              {/* Brand */}
-              <div>
-                <label className="block mb-2">Brend</label>
-                <select
-                  value={filters.brand}
-                  onChange={e => handleFilterChange('brand', e.target.value)}
-                  className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg"
-                >
-                  <option value="">Svi brendovi</option>
-                  {brandsData?.data?.map(b => (
-                    <option key={b.name} value={b.name}>
-                      {b.name} ({b.count})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {/* Min price */}
-              <div>
-                <label className="block mb-2">Min. cena</label>
-                <input
-                  type="number"
-                  value={filters.minPrice||''}
-                  onChange={e => handleFilterChange('minPrice', e.target.value?parseInt(e.target.value):null)}
-                  className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg"
-                />
-              </div>
-              {/* Max price */}
-              <div>
-                <label className="block mb-2">Max. cena</label>
-                <input
-                  type="number"
-                  value={filters.maxPrice||''}
-                  onChange={e => handleFilterChange('maxPrice', e.target.value?parseInt(e.target.value):null)}
-                  className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg"
-                />
-              </div>
-            </div>
-            <div className="mt-4 flex justify-between items-center">
-              <span>Aktivni filteri: {Object.values(filters).filter(v=>v && v!=='').length}</span>
-              <button onClick={clearFilters} className="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-700">
-                <X className="inline w-4 h-4 mr-1"/> Očisti sve
+            ))}
+          </nav>
+          <h1 className="mt-3 text-3xl leading-[1.08] font-bold sm:text-4xl">{title}</h1>
+          <p className="mt-6 text-4xl font-extrabold tabular-nums [font-stretch:108%]">{din(product.price)}</p>
+          <p className={`mt-1 ${inStock ? 'text-soft' : 'font-semibold text-rust'}`}>
+            {inStock ? `Na stanju, ${plural(product.stock, 'komad', 'komada', 'komada')}` : 'Trenutno nema na stanju'}
+          </p>
+          {inStock && (
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Quantity value={quantity} max={product.stock} onChange={setQuantity} of={title} />
+              <button type="button" className="btn-main grow px-8 sm:grow-0" onClick={() => add(product, quantity)}>
+                U korpu
               </button>
             </div>
-          </div>
-        )}
+          )}
+          <p className="mt-5 text-soft">
+            {shippingFor(product.price * quantity) === 0
+              ? 'Dostava je besplatna.'
+              : `Dostava ${din(shippingFor(product.price * quantity))}, besplatna od ${din(FREE_FROM)}.`}{' '}
+            Plaćanje pouzećem.
+          </p>
 
-        {/* Loading */}
-        {isLoading && (
-          <div className="flex min-h-screen justify-center py-20">
-            <div className="animate-spin h-16 w-16 border-b-2 border-orange-500 rounded-full"></div>
-          </div>
-        )}
-
-        {/* Products */}
-        {!isLoading && productsData?.data && (
-          <>
-            {productsData.data.length === 0 ? (
-              <div className="text-center py-20">
-                <h3 className="text-2xl mb-4">Nema proizvoda</h3>
-                <button onClick={clearFilters} className="px-6 py-3 bg-orange-500 rounded-lg hover:bg-orange-600">Očisti filtere</button>
-              </div>
-            ) : (
-              <div className={`grid gap-6 ${viewMode==='grid'?'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 3xl:grid-cols-6':'grid-cols-1'}`}>
-                {productsData.data.map(prod => (
-                  <ProductCard
-                    key={prod._id}
-                    product={prod}
-                    onAddToCart={handleAddToCart}
-                    onAddToWishlist={handleAddToWishlist}
-               
-                  />
+          {specs.length > 0 && (
+            <section className="mt-10" aria-label="Osobine">
+              <h2 className="text-xl font-bold">Osobine</h2>
+              <ul className="mt-4 flex flex-wrap gap-2">
+                {specs.map((spec, i) => (
+                  <li key={i} className="flex min-h-11 items-center gap-2 rounded-control bg-panel px-3.5 py-1.5 font-semibold">
+                    {colorOf(spec) && <span className="size-4 rounded-full border border-ink/25" style={{ background: colorOf(spec) }} aria-hidden="true" />}
+                    {spec}
+                  </li>
                 ))}
-              </div>
+              </ul>
+            </section>
+          )}
+          {product.description && (
+            <section className="mt-10" aria-label="Opis">
+              <h2 className="text-xl font-bold">Opis</h2>
+              <p className="mt-3 max-w-[65ch] leading-relaxed whitespace-pre-line text-soft">{product.description}</p>
+            </section>
+          )}
+          <p className="mt-10 text-sm text-soft">
+            {product.brand && (
+              <>
+                Brend{' '}
+                <Link to={brandLink(product.brand)} className="link">
+                  {product.brand}
+                </Link>
+                {', '}
+              </>
             )}
-            {productsData.pagination.totalPages > 1 && renderPagination()}
-          </>
-        )}
-      </div>
+            {product.brand ? 'šifra' : 'Šifra'} <span className="break-all">{product.sku}</span>
+          </p>
+        </div>
+      </article>
+
+      {others.length > 0 && (
+        <section className="wrap pt-20" aria-labelledby="slicno">
+          <h2 id="slicno" className="text-2xl font-bold sm:text-3xl">
+            Slična cena u istom odeljku
+          </h2>
+          <ul className="mt-4">
+            {others.map((other) => (
+              <ProductRow key={other.sku} product={other} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+/** Real photos when the product has them and they load, otherwise the picture of its category. */
+function Photos({ product, title }: { product: Product; title: string }) {
+  const [broken, setBroken] = useState<string[]>([]);
+  const [chosen, setChosen] = useState(0);
+  const photos = (product.images ?? []).filter((url) => !broken.includes(url));
+  const photo = photos[chosen] ?? photos[0];
+
+  if (!photo) {
+    return (
+      <figure className="wall rounded-panel p-4 pb-5 sm:px-10 sm:pt-6 sm:pb-8">
+        <img src={pictureUrl(pictureOf(product.categories))} alt="" className="mx-auto aspect-square w-full max-w-xl [view-transition-name:picture]" />
+        <figcaption className="text-center text-sm font-medium">Ilustracija vrste proizvoda, ne ovog modela</figcaption>
+      </figure>
+    );
+  }
+  return (
+    <div>
+      <img
+        src={photo}
+        alt={title}
+        onError={() => setBroken((before) => [...before, photo])}
+        className="aspect-square w-full rounded-panel border border-line object-contain p-6 [view-transition-name:picture]"
+      />
+      {photos.length > 1 && (
+        <ul className="mt-3 flex gap-3 overflow-x-auto p-1">
+          {photos.map((url, i) => (
+            <li key={url} className="shrink-0">
+              <button type="button" aria-label={`Slika ${i + 1}`} aria-pressed={url === photo} onClick={() => setChosen(i)} className="size-20 rounded-control border border-line p-1.5 aria-pressed:border-2 aria-pressed:border-ink">
+                <img src={url} alt="" loading="lazy" onError={() => setBroken((before) => [...before, url])} className="size-full object-contain" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
-};
-
-export default ProductsPage;
+}

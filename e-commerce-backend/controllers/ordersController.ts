@@ -1,5 +1,6 @@
 import { Response } from 'express';
 import mongoose from 'mongoose';
+import { shippingFor } from '../config/shipping';
 import { AuthRequest } from '../midleware/auth';
 import { Order } from '../models/orders';
 import { Product } from '../models/products';
@@ -73,7 +74,8 @@ export const createOrder = async (req: AuthRequest, res: Response): Promise<void
       taken.push({ product: product._id as mongoose.Types.ObjectId, quantity, priceAtTime: product.price });
     }
 
-    const totalAmount = taken.reduce((sum, line) => sum + line.priceAtTime * line.quantity, 0);
+    const subtotal = taken.reduce((sum, line) => sum + line.priceAtTime * line.quantity, 0);
+    const shipping = shippingFor(subtotal);
 
     let order;
     try {
@@ -88,7 +90,8 @@ export const createOrder = async (req: AuthRequest, res: Response): Promise<void
           phone: shippingAddress.phone,
           note: shippingAddress.note,
         },
-        totalAmount,
+        shipping,
+        totalAmount: subtotal + shipping,
         status: 'pending',
       });
     } catch (error) {
@@ -244,5 +247,48 @@ export const deleteOrder = async (req: AuthRequest, res: Response): Promise<void
   } catch (error) {
     console.error('Greška pri brisanju porudžbine:', error);
     res.status(500).json({ message: 'Greška pri brisanju porudžbine' });
+  }
+};
+
+// Pregled za admina: promet po danima, broj porudžbina po statusu i najprodavaniji proizvodi za poslednjih 30 dana.
+export const getStats = async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const recent = { $match: { createdAt: { $gte: since }, status: { $ne: 'cancelled' } } };
+    const [days, statuses, best] = await Promise.all([
+      Order.aggregate([
+        recent,
+        {
+          $group: {
+            _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: 'Europe/Belgrade' } },
+            total: { $sum: '$totalAmount' },
+            orders: { $sum: 1 },
+          },
+        },
+        { $sort: { _id: 1 } },
+        { $project: { _id: 0, day: '$_id', total: 1, orders: 1 } },
+      ]),
+      Order.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
+      Order.aggregate([
+        recent,
+        { $unwind: '$items' },
+        {
+          $group: {
+            _id: '$items.product',
+            quantity: { $sum: '$items.quantity' },
+            total: { $sum: { $multiply: ['$items.quantity', '$items.priceAtTime'] } },
+          },
+        },
+        { $sort: { total: -1 } },
+        { $limit: 5 },
+        { $lookup: { from: 'products', localField: '_id', foreignField: '_id', as: 'product' } },
+        { $unwind: '$product' },
+        { $project: { _id: 0, sku: '$product.sku', name: '$product.name', quantity: 1, total: 1 } },
+      ]),
+    ]);
+    res.status(200).json({ days, statuses: Object.fromEntries(statuses.map((s) => [s._id, s.count])), best });
+  } catch (error) {
+    console.error('Greška pri učitavanju pregleda:', error);
+    res.status(500).json({ message: 'Greška pri učitavanju pregleda' });
   }
 };

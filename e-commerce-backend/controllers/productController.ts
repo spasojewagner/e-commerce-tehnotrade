@@ -1,318 +1,141 @@
-// controllers/productController.ts
 import { Request, Response } from 'express';
-import { Product } from '../models/products';
+import { FilterQuery } from 'mongoose';
+import { IProduct, Product } from '../models/products';
 
-// Tipovi za query parametre
-interface ProductQueryParams {
-  page?: string;
-  limit?: string;
-  category?: string;
-  brand?: string;
-  minPrice?: string;
-  maxPrice?: string;
-  search?: string;
-  sortBy?: string;
-  sortOrder?: 'asc' | 'desc';
-}
+const PAGE_SIZE = 24;
+const SORTS: Record<string, Record<string, 1 | -1>> = {
+  price: { price: 1 },
+  '-price': { price: -1 },
+};
 
-interface ProductFilters {
-  categories?: { $in: string[] };
-  brand?: { $regex: string; $options: string };
-  price?: { $gte?: number; $lte?: number };
-  $or?: Array<{
-    name?: { $regex: string; $options: string };
-    description?: { $regex: string; $options: string };
-    sku?: { $regex: string; $options: string };
-  }>;
-}
+// Shoppers type "frizider" and "caj"; the catalog says "Frižider" and "Čaj".
+const ACCENTS: Record<string, string> = { c: '[cčć]', s: '[sš]', z: '[zž]', d: '[dđ]' };
+const wordPattern = (word: string) =>
+  word
+    .toLowerCase()
+    .replace(/[čć]/g, 'c')
+    .replace(/š/g, 's')
+    .replace(/ž/g, 'z')
+    .replace(/đ/g, 'd')
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/[cszd]/g, (letter) => ACCENTS[letter]);
 
-interface PaginationInfo {
-  currentPage: number;
-  totalPages: number;
-  totalItems: number;
-  itemsPerPage: number;
-  hasNextPage: boolean;
-  hasPrevPage: boolean;
-  nextPage: number | null;
-  prevPage: number | null;
-}
+const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
-interface ProductResponse {
-  success: boolean;
-  data: any[];
-  pagination: PaginationInfo;
-  appliedFilters: Partial<ProductQueryParams>;
-}
+const searchWords = (query: Request['query']) => text(query.search).split(/\s+/).filter(Boolean).slice(0, 8);
 
-interface SingleProductResponse {
-  success: boolean;
-  data?: any;
-  message?: string;
-}
-
-interface CategoriesResponse {
-  success: boolean;
-  data: OrganizedCategories;
-}
-
-interface BrandsResponse {
-  success: boolean;
-  data: Array<{
-    name: string;
-    count: number;
-  }>;
-}
-
-interface OrganizedCategories {
-  [key: string]: {
-    subcategories: { [key: string]: any };
+/** The part of a search that also decides which brands and prices are offered as filters. */
+function scope(query: Request['query']): FilterQuery<IProduct> {
+  const words = searchWords(query);
+  return {
+    ...(text(query.category) && { categories: text(query.category) }),
+    ...(words.length && {
+      $and: words.map((word) => {
+        const pattern = new RegExp(wordPattern(word), 'i');
+        return { $or: [{ name: pattern }, { sku: pattern }, { brand: pattern }] };
+      }),
+    }),
   };
 }
 
-export const getProducts = async (req: Request<{}, ProductResponse, {}, ProductQueryParams>, res: Response<ProductResponse>): Promise<void> => {
+function filters(query: Request['query']): FilterQuery<IProduct> {
+  const brands = text(query.brand).split(',').filter(Boolean);
+  const [min, max] = [Number(query.minPrice), Number(query.maxPrice)];
+  return {
+    ...scope(query),
+    ...(brands.length && { brand: { $in: brands } }),
+    ...((min > 0 || max > 0) && { price: { ...(min > 0 && { $gte: min }), ...(max > 0 && { $lte: max }) } }),
+    ...(query.inStock === 'true' && { stock: { $gt: 0 } }),
+  };
+}
+
+const fail = (res: Response, error: unknown) => {
+  console.error(error);
+  res.status(500).json({ message: 'Greška na serveru' });
+};
+
+export const getProducts = async (req: Request, res: Response): Promise<void> => {
   try {
-    const {
-      page = '1',
-      limit = '12',
-      category,
-      brand,
-      minPrice,
-      maxPrice,
-      search,
-      sortBy = 'name',
-      sortOrder = 'asc'
-    } = req.query;
-
-    // Build query object
-    const query: ProductFilters = {};
-
-    // Filter by category (exact match ili contains)
-    if (category) {
-      query.categories = { $in: [category] };
-    }
-
-    // Filter by brand
-    if (brand) {
-      query.brand = { $regex: brand, $options: 'i' };
-    }
-
-    // Filter by price range
-    if (minPrice || maxPrice) {
-      query.price = {};
-      if (minPrice) query.price.$gte = parseFloat(minPrice);
-      if (maxPrice) query.price.$lte = parseFloat(maxPrice);
-    }
-
-    // Search by name or description
-    if (search) {
-      query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { description: { $regex: search, $options: 'i' } },
-        { sku: { $regex: search, $options: 'i' } }
-      ];
-    }
-
-    // Pagination setup
-    const pageNum: number = parseInt(page);
-    const limitNum: number = parseInt(limit);
-    const skip: number = (pageNum - 1) * limitNum;
-
-    // Sort setup
-    const sortObj: Record<string, 1 | -1> = {};
-    sortObj[sortBy] = sortOrder === 'desc' ? -1 : 1;
-
-    // Execute queries
-    const [products, totalCount] = await Promise.all([
-      Product.find(query)
-        .sort(sortObj)
-        .skip(skip)
-        .limit(limitNum)
-        .lean(),
-      Product.countDocuments(query)
+    const query = filters(req.query);
+    const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
+    const sort = SORTS[text(req.query.sort)];
+    const [first] = searchWords(req.query);
+    const [found, total] = await Promise.all([
+      // What can be bought comes first, then the chosen order. Without one, a search for "usisivac" shows
+      // vacuum cleaners before the bags for them. The SKU keeps pages stable between equal prices.
+      Product.aggregate([
+        { $match: query },
+        {
+          $addFields: {
+            available: { $gt: ['$stock', 0] },
+            named: !sort && first ? { $regexMatch: { input: '$name', regex: `^${wordPattern(first)}`, options: 'i' } } : false,
+          },
+        },
+        { $sort: { available: -1, named: -1, ...(sort ?? { name: 1 }), sku: 1 } },
+        { $skip: (page - 1) * PAGE_SIZE },
+        { $limit: PAGE_SIZE },
+        { $unset: ['available', 'named'] },
+      ]),
+      Product.countDocuments(query),
     ]);
-
-    // Calculate pagination info
-    const totalPages: number = Math.ceil(totalCount / limitNum);
-    const hasNextPage: boolean = pageNum < totalPages;
-    const hasPrevPage: boolean = pageNum > 1;
-
-    const paginationInfo: PaginationInfo = {
-      currentPage: pageNum,
-      totalPages,
-      totalItems: totalCount,
-      itemsPerPage: limitNum,
-      hasNextPage,
-      hasPrevPage,
-      nextPage: hasNextPage ? pageNum + 1 : null,
-      prevPage: hasPrevPage ? pageNum - 1 : null
-    };
-
-    const response: ProductResponse = {
-      success: true,
-      data: products,
-      pagination: paginationInfo,
-      appliedFilters: {
-        category,
-        brand,
-        minPrice,
-        maxPrice,
-        search,
-        sortBy,
-        sortOrder
-      }
-    };
-
-    res.json(response);
-
+    res.json({ products: found, total, pages: Math.ceil(total / PAGE_SIZE) });
   } catch (error) {
-    console.error('Error fetching products:', error);
-    res.status(500).json({
-      success: false,
-      data: [],
-      pagination: {
-        currentPage: 1,
-        totalPages: 0,
-        totalItems: 0,
-        itemsPerPage: 12,
-        hasNextPage: false,
-        hasPrevPage: false,
-        nextPage: null,
-        prevPage: null
+    fail(res, error);
+  }
+};
+
+export const getFacets = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const [facets] = await Product.aggregate([
+      { $match: scope(req.query) },
+      {
+        $facet: {
+          brands: [
+            { $match: { brand: { $ne: '' } } },
+            { $group: { _id: '$brand', count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+            { $project: { _id: 0, name: '$_id', count: 1 } },
+          ],
+          price: [{ $group: { _id: null, min: { $min: '$price' }, max: { $max: '$price' } } }],
+        },
       },
-      appliedFilters: {}
-    });
-  }
-};
-
-export const getProductById = async (req: Request<{ id: string }>, res: Response<SingleProductResponse>): Promise<void> => {
-  try {
-    const { id } = req.params;
-    const product = await Product.findById(id);
-
-    if (!product) {
-      res.status(404).json({
-        success: false,
-        message: 'Product not found'
-      });
-      return;
-    }
-
-    res.json({
-      success: true,
-      data: product
-    });
-
-  } catch (error) {
-    console.error('Error fetching product:', error);
-    res.status(500).json({
-      success: false,
-      message: error instanceof Error ? error.message : 'Unknown error'
-    });
-  }
-};
-
-export const getProductBySku = async (req: Request<{ sku: string }>, res: Response<SingleProductResponse>): Promise<void> => {
-  try {
-    const { sku } = req.params;
-    const product = await Product.findOne({ sku });
-
-    if (!product) {
-      res.status(404).json({
-        success: false,
-        message: 'Product not found'
-      });
-      return;
-    }
-
-    res.json({
-      success: true,
-      data: product
-    });
-
-  } catch (error) {
-    console.error('Error fetching product:', error);
-    res.status(500).json({
-      success: false,
-      message: error instanceof Error ? error.message : 'Unknown error'
-    });
-  }
-};
-
-export const getCategories = async (req: Request, res: Response<CategoriesResponse>): Promise<void> => {
-  try {
-    // Uzmi sve kategorije iz svih proizvoda
-    const categories: string[] = await Product.distinct('categories');
-    
-    // Organizuj kategorije u hijerarhiju
-    const organizedCategories: OrganizedCategories = organizeCategories(categories);
-
-    res.json({
-      success: true,
-      data: organizedCategories
-    });
-
-  } catch (error) {
-    console.error('Error fetching categories:', error);
-    res.status(500).json({
-      success: false,
-      data: {}
-    });
-  }
-};
-
-export const getBrands = async (req: Request, res: Response<BrandsResponse>): Promise<void> => {
-  try {
-    const brandsWithCount = await Product.aggregate([
-      { $group: { _id: '$brand', count: { $sum: 1 } } },
-      { $sort: { _id: 1 } }
     ]);
-
-    const brands = brandsWithCount.map(item => ({
-      name: item._id,
-      count: item.count
-    }));
-
-    res.json({
-      success: true,
-      data: brands
-    });
-
+    res.json({ brands: facets.brands, min: facets.price[0]?.min ?? 0, max: facets.price[0]?.max ?? 0 });
   } catch (error) {
-    console.error('Error fetching brands:', error);
-    res.status(500).json({
-      success: false,
-      data: []
-    });
+    fail(res, error);
   }
 };
 
-// Helper function za organizaciju kategorija
-const organizeCategories = (categories: string[]): OrganizedCategories => {
-  const organized: OrganizedCategories = {};
-  let currentMainCategory = '';
+export const getDepartments = async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const departments = await Product.aggregate([
+      { $group: { _id: { $slice: ['$categories', 2] }, count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+      {
+        $group: {
+          _id: { $arrayElemAt: ['$_id', 0] },
+          count: { $sum: '$count' },
+          categories: { $push: { name: { $arrayElemAt: ['$_id', 1] }, count: '$count' } },
+        },
+      },
+      { $sort: { count: -1 } },
+      { $project: { _id: 0, name: '$_id', count: 1, categories: { $filter: { input: '$categories', cond: '$$this.name' } } } },
+    ]);
+    res.json(departments.filter((d) => d.name));
+  } catch (error) {
+    fail(res, error);
+  }
+};
 
-  categories.forEach(category => {
-    if (!category.startsWith('-')) {
-      // Glavna kategorija
-      currentMainCategory = category;
-      if (!organized[category]) {
-        organized[category] = { subcategories: {} };
-      }
-    } else if (category.startsWith('--')) {
-      // Pod-podkategorija
-      const name = category.substring(2);
-      if (currentMainCategory && organized[currentMainCategory]) {
-        // Dodeli pod-podkategoriju u poslednju podkategoriju
-        // Ovo je kompleksnije jer treba da čuvaš kontekst poslednje podkategorije
-      }
-    } else if (category.startsWith('-')) {
-      // Podkategorija
-      const name = category.substring(1);
-      if (currentMainCategory && organized[currentMainCategory]) {
-        organized[currentMainCategory].subcategories[name] = { subsubcategories: {} };
-      }
+export const getProductBySku = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const product = await Product.findOne({ sku: req.params.sku });
+    if (!product) {
+      res.status(404).json({ message: 'Proizvod nije pronađen' });
+      return;
     }
-  });
-
-  return organized;
+    res.json(product);
+  } catch (error) {
+    fail(res, error);
+  }
 };

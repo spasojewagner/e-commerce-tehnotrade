@@ -9,6 +9,7 @@
     "typecheck": "tsc -p .",
     "test": "vitest run",
     "import:products": "tsx scripts/import-products.ts",
+    "export:demo": "tsx scripts/export-demo.ts",
     "make-admin": "tsx scripts/make-admin.ts"
   },
   "keywords": [],

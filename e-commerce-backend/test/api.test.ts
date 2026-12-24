@@ -18,7 +18,6 @@ async function signUp(overrides: Record<string, unknown> = {}) {
     surname: `User${counter}`,
     phone: '+381 60 000 000',
     password: 'secret123',
-    gender: 'male',
     terms: true,
     ...overrides,
   });
@@ -48,11 +47,19 @@ describe('accounts', () => {
     expect(user.role).toBe('user');
   });
 
-  it('keeps the user list and the data-repair endpoint for admins', async () => {
+  it('tells who is signed in, and answers guests without an error', async () => {
+    const { agent, user } = await signUp();
+    const { body } = await agent.get('/api/users/check-auth').expect(200);
+    expect(body.user.email).toBe(user.email);
+    expect(body.user).not.toHaveProperty('password');
+    expect((await request(app).get('/api/users/check-auth').expect(200)).body.user).toBeNull();
+    await request(app).get('/api/users/check-auth').set('Cookie', 'jwt=forged').expect(200, { isAuthenticated: false, user: null });
+  });
+
+  it('keeps the user list for admins', async () => {
     const { agent } = await signUp();
     await agent.get('/api/users').expect(403);
-    await request(app).put('/api/admin/fix-images').expect(401);
-    await agent.put('/api/admin/fix-images').expect(403);
+    await request(app).get('/api/users').expect(401);
 
     const admin = await signUpAdmin();
     await admin.agent.get('/api/users').expect(200);
@@ -80,7 +87,7 @@ describe('placing an order', () => {
       .expect(201);
 
     expect(String(res.body.order.user._id)).toBe(String(user._id));
-    expect(res.body.order.totalAmount).toBe(2 * 500 + 4 * 20);
+    expect(res.body.order).toMatchObject({ shipping: 500, totalAmount: 2 * 500 + 4 * 20 + 500 });
     expect((await Product.findById(tv._id))!.stock).toBe(3);
     expect((await Product.findById(cable._id))!.stock).toBe(6);
   });
@@ -187,15 +194,92 @@ describe('cancelling and deleting', () => {
   });
 });
 
+describe('delivery', () => {
+  it('is free from 50,000 dinars', async () => {
+    const { agent } = await signUp();
+    const item = await product({ price: 50_000 });
+    const { body } = await agent
+      .post('/api/orders')
+      .send({ items: [{ product: String(item._id), quantity: 1 }], shippingAddress: address })
+      .expect(201);
+    expect(body.order).toMatchObject({ shipping: 0, totalAmount: 50_000 });
+  });
+});
+
+describe('overview', () => {
+  it('adds up what was sold and leaves cancelled orders out', async () => {
+    const { agent } = await signUp();
+    const admin = await signUpAdmin();
+    const item = await product({ price: 1000, name: 'Kettle' });
+    const place = () =>
+      agent.post('/api/orders').send({ items: [{ product: String(item._id), quantity: 2 }], shippingAddress: address });
+    await place().expect(201);
+    const { body } = await place().expect(201);
+    await admin.agent.put(`/api/orders/${body.order._id}/status`).send({ status: 'cancelled' }).expect(200);
+
+    await agent.get('/api/orders/admin/stats').expect(403);
+    const stats = (await admin.agent.get('/api/orders/admin/stats').expect(200)).body;
+    expect(stats.days).toMatchObject([{ total: 2500, orders: 1 }]);
+    expect(stats.statuses).toEqual({ pending: 1, cancelled: 1 });
+    expect(stats.best).toMatchObject([{ name: 'Kettle', quantity: 2, total: 2000 }]);
+  });
+});
+
+describe('cart', () => {
+  it('is saved on the account and forgets products that no longer exist', async () => {
+    const { agent } = await signUp();
+    const kept = await product();
+    const gone = await product();
+    const items = [{ id: String(kept._id), quantity: 2 }, { id: String(gone._id), quantity: 1 }];
+
+    await agent.put('/api/cart').send({ items }).expect(204);
+    await gone.deleteOne();
+    const { body } = await agent.get('/api/cart').expect(200);
+    expect(body).toEqual([{ id: String(kept._id), sku: kept.sku, quantity: 2 }]);
+
+    await agent.put('/api/cart').send({ items: [{ id: String(kept._id), quantity: 0 }] }).expect(400);
+    await agent.put('/api/cart').send({ items: 'everything' }).expect(400);
+    await request(app).get('/api/cart').expect(401);
+  });
+});
+
 describe('catalog', () => {
-  it('lists products with filters and pagination', async () => {
-    await product({ brand: 'Samsung', price: 300 });
-    await product({ brand: 'Samsung', price: 900 });
-    await product({ brand: 'LG', price: 400 });
+  const list = async (query: object) => (await request(app).get('/api/products').query(query).expect(200)).body;
 
-    const res = await request(app).get('/api/products').query({ brand: 'Samsung', limit: 1 }).expect(200);
+  it('filters, and puts what can be bought first', async () => {
+    await product({ name: 'B', brand: 'Samsung', price: 300, stock: 0, categories: ['TV', 'Televizori'] });
+    await product({ name: 'C', brand: 'Samsung', price: 900, categories: ['TV', 'Televizori'] });
+    await product({ name: 'D', brand: 'LG', price: 400, categories: ['TV', 'Zvučnici'] });
 
-    expect(res.body.data).toHaveLength(1);
-    expect(res.body.pagination.totalItems).toBe(2);
+    const names = (body: { products: { name: string }[] }) => body.products.map((p) => p.name);
+    expect(names(await list({ brand: 'Samsung' }))).toEqual(['C', 'B']);
+    expect(names(await list({ brand: 'Samsung,LG', inStock: 'true', sort: 'price' }))).toEqual(['D', 'C']);
+    expect(names(await list({ category: 'Zvučnici' }))).toEqual(['D']);
+    expect(names(await list({ minPrice: 350, maxPrice: 500 }))).toEqual(['D']);
+  });
+
+  it('finds products without Serbian letters and survives odd searches', async () => {
+    await product({ name: 'Frižider TESLA/bela', brand: 'Tesla' });
+    expect((await list({ search: 'tesla frizider' })).total).toBe(1);
+    expect((await list({ search: 'frizider bosch' })).total).toBe(0);
+    expect((await list({ search: '(((' })).total).toBe(0);
+  });
+
+  it('shows the thing itself before its accessories', async () => {
+    await product({ name: 'Filter za usisivač' });
+    await product({ name: 'Usisivač BOSCH' });
+    const { products } = await list({ search: 'usisivac' });
+    expect(products.map((p: { name: string }) => p.name)).toEqual(['Usisivač BOSCH', 'Filter za usisivač']);
+  });
+
+  it('counts departments, categories and brands', async () => {
+    await product({ brand: 'LG', price: 400, categories: ['TV', 'Televizori'] });
+    await product({ brand: 'LG', price: 900, categories: ['TV', 'Zvučnici'] });
+    await product({ brand: 'Bosch', price: 100, categories: ['Bela tehnika'] });
+
+    const { body: departments } = await request(app).get('/api/products/departments').expect(200);
+    expect(departments).toMatchObject([{ name: 'TV', count: 2 }, { name: 'Bela tehnika', count: 1, categories: [] }]);
+    const { body: facets } = await request(app).get('/api/products/facets').query({ category: 'TV' }).expect(200);
+    expect(facets).toEqual({ brands: [{ name: 'LG', count: 2 }], min: 400, max: 900 });
   });
 });

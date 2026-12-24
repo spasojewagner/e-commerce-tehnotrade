@@ -7,7 +7,7 @@ on:
 
 jobs:
   backend:
-    name: Backend (type-check, tests)
+    name: API (type-check, tests)
     runs-on: ubuntu-latest
     services:
       mongo:
@@ -32,7 +32,7 @@ jobs:
           MONGO_TEST_URI: mongodb://localhost:27017/tehnotrade_test
 
   frontend:
-    name: Frontend (type-check, build)
+    name: Store (lint, tests, build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,4 +45,7 @@ jobs:
           cache: npm
           cache-dependency-path: e-commerce-frontend/package-lock.json
       - run: npm ci
+      - run: npm run lint
+      - run: npm test
       - run: npm run build
+      - run: npm run build:demo

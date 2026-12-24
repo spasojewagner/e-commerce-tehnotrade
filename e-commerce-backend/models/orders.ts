@@ -19,7 +19,8 @@ export interface IOrder extends Document {
   user: Types.ObjectId;
   items: IOrderItem[];
   shippingAddress: IShippingAddress;
-  totalAmount?: number; // opciono, može se kalkulisati
+  shipping: number;
+  totalAmount?: number; // sa dostavom
   status: 'pending' | 'processing' | 'completed' | 'cancelled';
   createdAt: Date;
   updatedAt: Date;
@@ -60,6 +61,7 @@ const orderSchema = new Schema<IOrder>(
       }
     },
     shippingAddress: { type: shippingAddressSchema, required: true },
+    shipping: { type: Number, min: 0, default: 0 },
     totalAmount: { type: Number, min: 0 },
     status: {
       type: String,

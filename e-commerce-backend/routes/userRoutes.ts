@@ -8,7 +8,7 @@ import {
   logoutUser,
   checkAuth,
 } from "../controllers/userControllers";
-import { protectRoute } from "../midleware/auth";
+import { protectRoute, recognizeUser } from "../midleware/auth";
 import { authorizeRoles } from "../midleware/authorize";
 
 const router = express.Router();
@@ -20,7 +20,7 @@ router.post("/login", loginUser);
 
 // Protected routes
 router.get("/profile", protectRoute, getProfile);
-router.get("/check-auth", protectRoute,checkAuth);
+router.get("/check-auth", recognizeUser, checkAuth);
 router.put("/update-profile", protectRoute, updateProfile);
 router.post("/logout", protectRoute, logoutUser);
 

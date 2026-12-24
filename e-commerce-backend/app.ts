@@ -5,7 +5,6 @@ import userRoutes from './routes/userRoutes';
 import productRoutes from './routes/productRoutes';
 import cartRoutes from './routes/cartRoutes';
 import ordersRoutes from './routes/ordersRoutes';
-import adminFixRoutes from './scripts/adminFixRoutes';
 
 /** The Express app without a database connection or a port, so tests can use it directly. */
 export function createApp() {
@@ -32,7 +31,6 @@ export function createApp() {
   app.use('/api/products', productRoutes);
   app.use('/api/cart', cartRoutes);
   app.use('/api/orders', ordersRoutes);
-  app.use('/api/admin', adminFixRoutes);
 
   return app;
 }
