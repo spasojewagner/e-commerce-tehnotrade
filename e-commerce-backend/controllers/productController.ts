@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
-import { FilterQuery } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
+import { matchWords, searchWords, wordPattern } from '../config/search';
 import { IProduct, Product } from '../models/products';
 
 const PAGE_SIZE = 24;
@@ -8,37 +9,17 @@ const SORTS: Record<string, Record<string, 1 | -1>> = {
   '-price': { price: -1 },
 };
 
-// Shoppers type "frizider" and "caj"; the catalog says "Frižider" and "Čaj".
-const ACCENTS: Record<string, string> = { c: '[cčć]', s: '[sš]', z: '[zž]', d: '[dđ]' };
-const wordPattern = (word: string) =>
-  word
-    .toLowerCase()
-    .replace(/[čć]/g, 'c')
-    .replace(/š/g, 's')
-    .replace(/ž/g, 'z')
-    .replace(/đ/g, 'd')
-    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    .replace(/[cszd]/g, (letter) => ACCENTS[letter]);
-
 const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
-const searchWords = (query: Request['query']) => text(query.search).split(/\s+/).filter(Boolean).slice(0, 8);
-
 /** The part of a search that also decides which brands and prices are offered as filters. */
-function scope(query: Request['query']): FilterQuery<IProduct> {
-  const words = searchWords(query);
+function scope(query: Request['query']): QueryFilter<IProduct> {
   return {
     ...(text(query.category) && { categories: text(query.category) }),
-    ...(words.length && {
-      $and: words.map((word) => {
-        const pattern = new RegExp(wordPattern(word), 'i');
-        return { $or: [{ name: pattern }, { sku: pattern }, { brand: pattern }] };
-      }),
-    }),
+    ...matchWords(text(query.search), ['name', 'sku', 'brand']),
   };
 }
 
-function filters(query: Request['query']): FilterQuery<IProduct> {
+function filters(query: Request['query']): QueryFilter<IProduct> {
   const brands = text(query.brand).split(',').filter(Boolean);
   const [min, max] = [Number(query.minPrice), Number(query.maxPrice)];
   return {
@@ -59,7 +40,7 @@ export const getProducts = async (req: Request, res: Response): Promise<void> =>
     const query = filters(req.query);
     const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
     const sort = SORTS[text(req.query.sort)];
-    const [first] = searchWords(req.query);
+    const [first] = searchWords(text(req.query.search));
     const [found, total] = await Promise.all([
       // What can be bought comes first, then the chosen order. Without one, a search for "usisivac" shows
       // vacuum cleaners before the bags for them. The SKU keeps pages stable between equal prices.

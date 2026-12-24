@@ -62,7 +62,11 @@ describe('accounts', () => {
     await request(app).get('/api/users').expect(401);
 
     const admin = await signUpAdmin();
-    await admin.agent.get('/api/users').expect(200);
+    await signUp({ name: 'Ana', surname: 'Anić' });
+    const { body } = await admin.agent.get('/api/users').query({ search: 'anic ana' }).expect(200);
+    expect(body.users).toHaveLength(1);
+    expect(body.users[0]).not.toHaveProperty('password');
+    expect((await admin.agent.get('/api/users').query({ search: '(((' }).expect(200)).body.users).toHaveLength(0);
   });
 });
 

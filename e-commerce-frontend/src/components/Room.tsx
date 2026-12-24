@@ -63,7 +63,7 @@ export function Room() {
                 links.current[i] = link;
               }}
               tabIndex={i === (cut ?? 0) ? 0 : -1}
-              aria-label={`${category}, ${products(counts.get(category) ?? 0)}`}
+              aria-label={counts.has(category) ? `${category}, ${products(counts.get(category)!)}` : category}
               onPointerEnter={(event) => event.pointerType === 'mouse' && light(i)}
               onFocus={(event) => event.currentTarget.matches(':focus-visible') && light(i)}
               onBlur={() => setActive(null)}

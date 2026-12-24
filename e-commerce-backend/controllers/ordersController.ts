@@ -16,7 +16,7 @@ const isAdmin = (req: AuthRequest) => req.user?.role === 'admin';
 const ownsOrder = (req: AuthRequest, order: { user: unknown }) => String(order.user) === req.user?.id;
 
 /** Puts stock back for the given lines. Used on cancellation and when an order fails half way. */
-async function restock(items: Array<{ product: unknown; quantity: number }>) {
+async function restock(items: Array<{ product: mongoose.Types.ObjectId; quantity: number }>) {
   for (const item of items) {
     await Product.updateOne({ _id: item.product }, { $inc: { stock: item.quantity } });
   }
@@ -56,7 +56,7 @@ export const createOrder = async (req: AuthRequest, res: Response): Promise<void
       const product = await Product.findOneAndUpdate(
         { _id: productId, stock: { $gte: quantity } },
         { $inc: { stock: -quantity } },
-        { new: true },
+        { returnDocument: 'after' },
       );
       if (!product) {
         await restock(taken);

@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import User from "../models/User";
 import { AuthRequest } from "../midleware/auth";
 import { COOKIE_NAME, cookieOptions, jwtSecret } from "../config/auth";
+import { matchWords } from "../config/search";
 
 // Helper funkcija za kreiranje JWT tokena
 // controllers/authController.ts
@@ -352,7 +353,7 @@ export const updateProfile = async (req: AuthRequest, res: Response): Promise<vo
     const updatedUser = await User.findByIdAndUpdate(
       userId,
       updateData,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
 
     if (!updatedUser) {
@@ -396,19 +397,7 @@ export const getAllUsers = async (req: Request, res: Response): Promise<void> =>
   try {
     const page = parseInt(req.query.page as string) || 1;
     const limit = Math.min(100, parseInt(req.query.limit as string) || 10);
-    const search = String(req.query.search ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-    // Kreiranje query objekta
-    const query: any = {};
-    
-    // Ako postoji search parametar, traži po email, name ili surname
-    if (search) {
-      query.$or = [
-        { email: { $regex: search, $options: 'i' } },
-        { name: { $regex: search, $options: 'i' } },
-        { surname: { $regex: search, $options: 'i' } }
-      ];
-    }
+    const query = matchWords(String(req.query.search ?? ''), ['email', 'name', 'surname']);
 
     // Računanje skip vrednosti za paginaciju
     const skip = (page - 1) * limit;

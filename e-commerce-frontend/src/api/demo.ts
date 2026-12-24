@@ -239,12 +239,9 @@ export const demo: Api & { enterAs(role: User['role']): void } = {
       best: [...best.values()].sort((a, b) => b.total - a.total).slice(0, 5),
     };
   },
-  async customers({ search = '', page: n }) {
-    const query = fold(search);
-    return page(
-      [me(), ...sampleCustomers()].filter((c) => fold(`${c.name} ${c.surname} ${c.email}`).includes(query)),
-      n,
-      ROWS,
-    );
+  async customers({ search, page: n }) {
+    const words = searchWords(search);
+    const found = [me(), ...sampleCustomers()].filter((c) => words.every((word) => fold(`${c.name} ${c.surname} ${c.email}`).includes(word)));
+    return page(found, n, ROWS);
   },
 };
